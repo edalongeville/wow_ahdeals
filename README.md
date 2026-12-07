@@ -29,7 +29,10 @@ Commandes :
 
 ## Fonctionnement et limites
 
-- Les données viennent de la liste « replicate » de l'AH (`C_AuctionHouse.GetReplicateItemInfo`), lue juste après le traitement du scan par Auctionator (`Auctionator.API.v1.RegisterForDBUpdate`). Chaque enchère est évaluée individuellement ; vos propres enchères et les enchères sans achat immédiat sont ignorées.
+- L'analyse démarre quand Auctionator a fini de traiter son scan (`Auctionator.API.v1.RegisterForDBUpdate`). Elle gère les deux modes de Full Scan d'Auctionator :
+  - **mode résumé** (par défaut) : les résultats de la recherche vide (`C_AuctionHouse.GetBrowseResults`) ne donnent que le prix unitaire le plus bas et la quantité totale par objet. Le profit est compté pour **une** unité (quantité affichée « 1+ »), et vos propres enchères ne peuvent pas être exclues. Les variantes à suffixe aléatoire d'un même objet apparaissent sur des lignes séparées, sous le nom de base.
+  - **mode réplication** (options d'Auctionator, Avancé, « Changer le mode d'analyse par défaut (plus lent) ») : chaque enchère est lue individuellement (`C_AuctionHouse.GetReplicateItemInfo`), avec quantités exactes ; vos propres enchères sont ignorées. Auctionator signale que ce mode peut provoquer des déconnexions sur les serveurs chargés.
+- Les enchères sans achat immédiat sont ignorées.
 - Prix marchand : `sellPrice` de `GetItemInfo` (ligne « Vendeur » de l'infobulle). L'API `GetVendorPriceByItemID` d'Auctionator n'est **pas** utilisée : elle renvoie le prix d'*achat* chez un marchand.
 - Désenchantement : `Auctionator.API.v1.GetDisenchantPriceByItemLink`, c'est-à-dire une **espérance** (probabilités × prix AH le plus bas de chaque composant). Un composant jamais scanné compte pour 0. Le niveau d'enchantement requis n'est pas vérifié.
 - Le scan est une photo : une affaire peut être partie au moment de l'achat.

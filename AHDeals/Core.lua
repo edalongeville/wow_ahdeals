@@ -77,9 +77,8 @@ local function Evaluate(itemLink, count, buyout)
   }
 end
 
-local function AddToDeals(byKey, fragment)
-  -- Group every cheap auction of the same item (same name, so same random suffix).
-  local key = fragment.name .. "|" .. fragment.kind
+local function AddToDeals(byKey, key, fragment)
+  key = key .. "|" .. fragment.kind
   local deal = byKey[key]
   if not deal then
     deal = fragment
@@ -90,17 +89,74 @@ local function AddToDeals(byKey, fragment)
     deal.profit = deal.profit + fragment.profit
     deal.auctions = deal.auctions + 1
     deal.unitPrice = math.min(deal.unitPrice, fragment.unitPrice)
+    deal.partial = deal.partial or fragment.partial
   end
+end
+
+-- Two kinds of Auctionator full scan exist on the modern AH:
+-- * "replicate" (option "Full scan" enabled in Auctionator): every single auction
+--   is readable through C_AuctionHouse.GetReplicateItemInfo.
+-- * "summary" (default): an empty browse query; each browse result is one item
+--   with its lowest unit price and total quantity, not the individual auctions.
+-- Each source returns: total, read(i) -> key, link, count, buyout, partial | nil, missing
+local function ReplicateSource()
+  local total = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
+  if total == 0 then
+    return nil
+  end
+  local player = UnitName("player")
+  local signature = "r|" .. total .. "|" .. tostring(C_AuctionHouse.GetReplicateItemLink(0))
+    .. "|" .. tostring(C_AuctionHouse.GetReplicateItemLink(total - 1))
+
+  local function read(i)
+    -- count = 3, buyout = 10, owner = 14 (same indexes as Auctionator's full scan)
+    local info = { C_AuctionHouse.GetReplicateItemInfo(i - 1) }
+    local count, buyout, owner = info[3], info[10], info[14]
+    if not (count and count > 0 and buyout and buyout > 0) or owner == player then
+      return nil
+    end
+    local link = C_AuctionHouse.GetReplicateItemLink(i - 1)
+    if not link then
+      return nil, true
+    end
+    -- Same name means same item and same random suffix.
+    local name = GetItemInfo(link)
+    return name or link, link, count, buyout, false
+  end
+
+  return total, read, signature
+end
+
+local function BrowseSource()
+  local results = C_AuctionHouse.GetBrowseResults and C_AuctionHouse.GetBrowseResults() or {}
+  local total = #results
+  if total == 0 then
+    return nil
+  end
+  local first, last = results[1].itemKey, results[total].itemKey
+  local signature = "b|" .. total .. "|" .. first.itemID .. ":" .. first.itemSuffix
+    .. "|" .. last.itemID .. ":" .. last.itemSuffix
+
+  local function read(i)
+    local r = results[i]
+    local key = r.itemKey
+    if key.battlePetSpeciesID ~= 0 or not r.minPrice or r.minPrice <= 0 or r.totalQuantity == 0 then
+      return nil
+    end
+    local link = select(2, GetItemInfo(key.itemID))
+    if not link then
+      C_Item.RequestLoadItemDataByID(key.itemID)
+      return nil, true
+    end
+    -- Only one unit is known to be at minPrice: profit is counted for 1 unit.
+    return key.itemID .. ":" .. key.itemSuffix, link, 1, r.minPrice, true
+  end
+
+  return total, read, signature
 end
 
 local processing = false
 local lastSignature
-
--- Auctionator also fires its DB update after incremental scans, while the
--- replicate list still holds the previous full scan: skip already analysed data.
-local function Signature(total)
-  return total .. "|" .. tostring(C_AuctionHouse.GetReplicateItemLink(0)) .. "|" .. tostring(C_AuctionHouse.GetReplicateItemLink(total - 1))
-end
 
 function ns.Analyse(force)
   if force then
@@ -110,15 +166,19 @@ function ns.Analyse(force)
     return
   end
 
-  local total = C_AuctionHouse.GetNumReplicateItems()
-  if not total or total == 0 then
+  local total, read, signature = ReplicateSource()
+  if not total then
+    total, read, signature = BrowseSource()
+  end
+  if not total then
     if force then
       Print(L.NO_SCAN)
     end
     return
   end
 
-  local signature = Signature(total)
+  -- Auctionator also fires its DB update after incremental scans and searches:
+  -- skip data that was already analysed.
   if signature == lastSignature then
     return
   end
@@ -127,35 +187,30 @@ function ns.Analyse(force)
   processing = true
   Print(L.SCANNING:format(total))
 
-  local player = UnitName("player")
   local byKey = {}
   local skipped = 0
-  local index = 0
+  local index = 1
 
   local ticker
   ticker = C_Timer.NewTicker(0, function()
-    local last = math.min(index + BATCH_SIZE, total)
-    for i = index, last - 1 do
-      -- count = 3, buyout = 10, owner = 14, itemID = 17 (same indexes as Auctionator's full scan)
-      local info = { C_AuctionHouse.GetReplicateItemInfo(i) }
-      local count, buyout, owner = info[3], info[10], info[14]
-      if count and count > 0 and buyout and buyout > 0 and owner ~= player then
-        local link = C_AuctionHouse.GetReplicateItemLink(i)
-        if link then
-          local fragment, missing = Evaluate(link, count, buyout)
-          if fragment then
-            AddToDeals(byKey, fragment)
-          elseif missing then
-            skipped = skipped + 1
-          end
-        else
+    local last = math.min(index + BATCH_SIZE - 1, total)
+    for i = index, last do
+      local key, link, count, buyout, partial = read(i)
+      if key then
+        local fragment, missing = Evaluate(link, count, buyout)
+        if fragment then
+          fragment.partial = partial
+          AddToDeals(byKey, key, fragment)
+        elseif missing then
           skipped = skipped + 1
         end
+      elseif link then -- read() returned nil, true: item data missing
+        skipped = skipped + 1
       end
     end
-    index = last
+    index = last + 1
 
-    if index >= total then
+    if index > total then
       ticker:Cancel()
       processing = false
 

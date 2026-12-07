@@ -40,6 +40,9 @@ local function OnRowEnter(row)
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
   GameTooltip:SetHyperlink(row.deal.link)
   GameTooltip:AddLine(" ")
+  if row.deal.partial then
+    GameTooltip:AddLine(L.PARTIAL_HINT, 1, 0.82, 0, true)
+  end
   GameTooltip:AddLine(L.ROW_HINT, 0.6, 0.6, 0.6)
   GameTooltip:Show()
 end
@@ -89,7 +92,7 @@ local function Update()
       row.icon:SetTexture(deal.texture)
       row.cells.item:SetText(deal.link)
       row.cells.kind:SetText(deal.kind == "vendor" and L.VENDOR or L.DISENCHANT)
-      row.cells.qty:SetText(deal.count)
+      row.cells.qty:SetText(deal.partial and (deal.count .. "+") or deal.count)
       row.cells.price:SetText(Money(deal.unitPrice))
       row.cells.value:SetText(Money(deal.threshold))
       row.cells.profit:SetText(Money(deal.profit))
