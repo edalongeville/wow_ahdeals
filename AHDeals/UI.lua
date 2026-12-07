@@ -44,6 +44,9 @@ local function BuildView()
   view = {}
   for _, deal in ipairs(ns.deals) do
     local show = (deal.kind == "vendor" and cfg.showVendor) or (deal.kind == "disenchant" and cfg.showDisenchant)
+    if cfg.ignored[deal.itemID] or (deal.kind == "disenchant" and not ns.IsDisenchantable(deal.itemID)) then
+      show = false
+    end
     for _, range in ipairs(RANGES) do
       local bound = cfg[range.key]
       if show and bound then
@@ -86,12 +89,18 @@ local function ColumnLayout(width)
   return layout
 end
 
-local function OnRowClick(row)
+local function OnRowClick(row, mouseButton)
   local deal = row.deal
   if not deal then
     return
   end
-  if IsModifiedClick("CHATLINK") then
+  if mouseButton == "RightButton" then
+    if deal.itemID then
+      AHDEALS_CONFIG.ignored[deal.itemID] = true
+      ns.Print(L.IGNORED:format(deal.display))
+      Update()
+    end
+  elseif IsModifiedClick("CHATLINK") then
     if deal.link:find("^|c") then
       ChatEdit_InsertLink(deal.link)
     end
@@ -120,7 +129,7 @@ local function CreateRow(index)
   row:SetPoint("TOPLEFT", 0, -(index - 1) * ROW_HEIGHT)
   row:SetPoint("RIGHT", list, "RIGHT")
   row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-  row:RegisterForClicks("LeftButtonUp")
+  row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   row:SetScript("OnClick", OnRowClick)
   row:SetScript("OnEnter", OnRowEnter)
   row:SetScript("OnLeave", function() GameTooltip:Hide() end)

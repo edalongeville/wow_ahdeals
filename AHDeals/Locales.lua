@@ -21,7 +21,7 @@ local L = {
   PROGRESS = "Items loaded: %d / %d",
   BUSY = "Analysis already running.",
   NO_SCAN = "No full scan data available: run a Full Scan from the Auctionator tab (auction house open).",
-  HELP = "/ahdeals: show window | /ahdeals scan: re-analyse the last full scan | /ahdeals min 50s: minimum profit per deal | /ahdeals vendor on|off | /ahdeals de on|off | /ahdeals minimap: show/hide the minimap button",
+  HELP = "/ahdeals: show window | /ahdeals scan: re-analyse the last full scan | /ahdeals min 50s: minimum profit per deal | /ahdeals vendor on|off | /ahdeals de on|off | /ahdeals minimap: show/hide the minimap button | /ahdeals unignore: show ignored items again",
   SHOW = "Show:",
   PRICE_RANGE = "Unit price:",
   PROFIT_RANGE = "Profit:",
@@ -32,7 +32,9 @@ local L = {
   TOGGLE = "%s: %s",
   ON = "on",
   OFF = "off",
-  ROW_HINT = "Click: search in Auctionator. Shift-click: link in chat.",
+  ROW_HINT = "Click: search in Auctionator. Shift-click: link in chat. Right-click: ignore this item.",
+  IGNORED = "%s ignored. /ahdeals unignore to show ignored items again.",
+  UNIGNORED = "Ignored items cleared.",
 }
 
 if GetLocale() == "frFR" then
@@ -53,7 +55,7 @@ if GetLocale() == "frFR" then
   L.PROGRESS = "Objets chargés : %d / %d"
   L.BUSY = "Analyse déjà en cours."
   L.NO_SCAN = "Pas de données de scan complet : lance un Full Scan depuis l'onglet Auctionator (hôtel des ventes ouvert)."
-  L.HELP = "/ahdeals : fenêtre | /ahdeals scan : réanalyser le dernier scan complet | /ahdeals min 50s : profit minimum par affaire | /ahdeals vendor on|off | /ahdeals de on|off | /ahdeals minimap : afficher/masquer le bouton de la minicarte"
+  L.HELP = "/ahdeals : fenêtre | /ahdeals scan : réanalyser le dernier scan complet | /ahdeals min 50s : profit minimum par affaire | /ahdeals vendor on|off | /ahdeals de on|off | /ahdeals minimap : afficher/masquer le bouton de la minicarte | /ahdeals unignore : réafficher les objets ignorés"
   L.SHOW = "Afficher :"
   L.PRICE_RANGE = "Prix unit. :"
   L.PROFIT_RANGE = "Profit :"
@@ -63,7 +65,9 @@ if GetLocale() == "frFR" then
   L.MINIMAP_BUTTON = "Bouton de la minicarte"
   L.ON = "activé"
   L.OFF = "désactivé"
-  L.ROW_HINT = "Clic : chercher dans Auctionator. Maj-clic : lien dans le chat."
+  L.ROW_HINT = "Clic : chercher dans Auctionator. Maj-clic : lien dans le chat. Clic droit : ignorer cet objet."
+  L.IGNORED = "%s ignoré. /ahdeals unignore pour réafficher les objets ignorés."
+  L.UNIGNORED = "Liste des objets ignorés vidée."
 end
 
 ns.L = L

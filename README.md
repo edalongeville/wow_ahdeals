@@ -27,6 +27,7 @@ Commandes :
 | `/ahdeals min 50s` | Profit minimum par affaire (`1g20s`, `75s`, `30c` ou un nombre en cuivre ; défaut 1s) |
 | `/ahdeals vendor on\|off` | Active ou désactive la détection « marchand » |
 | `/ahdeals de on\|off` | Active ou désactive la détection « désenchantement » |
+| `/ahdeals unignore` | Réaffiche les objets ignorés par clic droit |
 | `/ahdeals minimap` | Affiche ou masque le bouton de la minicarte (glisser pour le déplacer) |
 
 ## Fonctionnement et limites
@@ -38,5 +39,5 @@ Commandes :
 - L'analyse ne se lance qu'à la fin d'un Full Scan, pas après chaque recherche à l'AH.
 - La plupart des objets ne sont pas dans le cache du client après un scan en mode résumé. Leurs données sont chargées par lots (60 requêtes en parallèle, les objets les moins chers d'abord) ; les affaires apparaissent au fur et à mesure. Le prix de rachat, le nom et la qualité sont gardés dans `AHDEALS_ITEMS` (SavedVariables) : aux scans suivants, seuls les objets nouveaux et les armes/armures (pour le désenchantement) sont rechargés.
 - Prix marchand : `sellPrice` de `GetItemInfo` (ligne « Vendeur » de l'infobulle). L'API `GetVendorPriceByItemID` d'Auctionator n'est **pas** utilisée : elle renvoie le prix d'*achat* chez un marchand.
-- Désenchantement : `Auctionator.API.v1.GetDisenchantPriceByItemLink`, c'est-à-dire une **espérance** (probabilités × prix AH le plus bas de chaque composant). Un composant jamais scanné compte pour 0. Le niveau d'enchantement requis n'est pas vérifié. Auctionator ne tient pas compte des objets marqués « Ne peut pas être désenchanté » (par exemple les baguettes fabriquées par les enchanteurs) : AH Deals les écarte en lisant leur infobulle.
+- Désenchantement : `Auctionator.API.v1.GetDisenchantPriceByItemLink`, c'est-à-dire une **espérance** (probabilités × prix AH le plus bas de chaque composant). Un composant jamais scanné compte pour 0. Le niveau d'enchantement requis n'est pas vérifié. Auctionator ne tient pas compte des objets marqués « Ne peut pas être désenchanté ». Aucune API n'expose ce drapeau, et la ligne n'apparaît que dans l'infobulle des objets du sac. AH Deals écarte donc les baguettes d'enchanteur connues (Baguette magique inférieure/supérieure, Baguette mystique inférieure/supérieure) et retient tout objet dont l'infobulle affiche cette ligne (`AHDEALS_NO_DISENCHANT`). Clic droit sur une ligne pour ignorer un objet ; `/ahdeals unignore` pour annuler.
 - Le scan est une photo : une affaire peut être partie au moment de l'achat.

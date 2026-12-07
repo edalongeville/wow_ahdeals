@@ -80,45 +80,52 @@ local function ItemData(ref)
 end
 
 -- Auctionator's Classic disenchant table only looks at item class and quality,
--- so it also prices items flagged as not disenchantable (e.g. enchanter-made
--- wands). The flag is only visible as a tooltip line: read it there.
-local notDisenchantableText = ITEM_DISENCHANT_NOT_DISENCHANTABLE
-local scanTooltip
-local disenchantableCache = {}
+-- so it also prices items flagged as not disenchantable. That flag is not
+-- exposed by any API, and the "Cannot be disenchanted" tooltip line only shows
+-- for items in your bags, not for AH or hyperlink tooltips. So:
+-- * known cases are listed here: enchanter-made wands (Lesser/Greater Magic
+--   Wand, Lesser/Greater Mystic Wand);
+-- * any item whose tooltip shows the line is remembered (AHDEALS_NO_DISENCHANT).
+local NOT_DISENCHANTABLE = {
+  [11287] = true,
+  [11288] = true,
+  [11289] = true,
+  [11290] = true,
+}
 
-local function TooltipHasLine(link, text)
-  if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
-    local data = C_TooltipInfo.GetHyperlink(link)
-    for _, line in ipairs(data and data.lines or {}) do
-      if line.leftText == text then
-        return true
-      end
-    end
-    return false
-  end
-  if not scanTooltip then
-    scanTooltip = CreateFrame("GameTooltip", "AHDealsScanTooltip", nil, "GameTooltipTemplate")
-  end
-  scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
-  scanTooltip:SetHyperlink(link)
-  for i = 1, scanTooltip:NumLines() do
-    local left = _G["AHDealsScanTooltipTextLeft" .. i]
-    if left and left:GetText() == text then
-      return true
-    end
-  end
-  return false
+function ns.IsDisenchantable(itemID)
+  return not (itemID and (NOT_DISENCHANTABLE[itemID] or AHDEALS_NO_DISENCHANT[itemID]))
 end
 
-local function IsDisenchantable(link)
-  if not notDisenchantableText then
-    return true
+local function LearnFromTooltip(tooltip, itemID)
+  local text = ITEM_DISENCHANT_NOT_DISENCHANTABLE
+  if not (text and itemID) or not ns.IsDisenchantable(itemID) then
+    return
   end
-  local itemID = ItemID(link)
-  if disenchantableCache[itemID] == nil then
-    disenchantableCache[itemID] = not TooltipHasLine(link, notDisenchantableText)
+  local name = tooltip:GetName()
+  for i = 1, tooltip:NumLines() do
+    local line = name and _G[name .. "TextLeft" .. i]
+    if line and line:GetText() == text then
+      AHDEALS_NO_DISENCHANT[itemID] = true
+      ns.RefreshUI()
+      return
+    end
   end
-  return disenchantableCache[itemID]
+end
+
+function ns.HookTooltips()
+  if TooltipDataProcessor and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+      if tooltip.GetName and tooltip.NumLines then
+        LearnFromTooltip(tooltip, data and data.id)
+      end
+    end)
+  else
+    GameTooltip:HookScript("OnTooltipSetItem", function(tooltip)
+      local _, link = tooltip:GetItem()
+      LearnFromTooltip(tooltip, link and ItemID(link))
+    end)
+  end
 end
 
 -- Returns a deal fragment or nil.
@@ -132,7 +139,7 @@ local function Evaluate(data, full, count, buyout)
 
   if AHDEALS_CONFIG.disenchant and full then
     local t = DisenchantThreshold(data.link)
-    if t and unitPrice < t and (best == nil or t > best) and IsDisenchantable(data.link) then
+    if t and unitPrice < t and (best == nil or t > best) and ns.IsDisenchantable(ItemID(data.link)) then
       best, bestKind = t, "disenchant"
     end
   end
@@ -143,6 +150,7 @@ local function Evaluate(data, full, count, buyout)
 
   local itemID = ItemID(data.link)
   return {
+    itemID = itemID,
     name = data.name,
     link = data.link,
     display = data.display or data.link,
@@ -496,6 +504,9 @@ frame:SetScript("OnEvent", function(_, _, name)
 
   AHDEALS_CONFIG = AHDEALS_CONFIG or {}
   AHDEALS_ITEMS = AHDEALS_ITEMS or {}
+  AHDEALS_NO_DISENCHANT = AHDEALS_NO_DISENCHANT or {}
+  AHDEALS_CONFIG.ignored = AHDEALS_CONFIG.ignored or {}
+  ns.HookTooltips()
   AHDEALS_CONFIG.window = AHDEALS_CONFIG.window or {}
   AHDEALS_CONFIG.minimap = AHDEALS_CONFIG.minimap or { angle = 225, hide = false }
   ns.CreateMinimapButton()
@@ -535,6 +546,10 @@ SlashCmdList.AHDEALS = function(msg)
   cmd = cmd:lower()
   if cmd == "" then
     ns.ToggleUI()
+  elseif cmd == "unignore" then
+    wipe(AHDEALS_CONFIG.ignored)
+    Print(L.UNIGNORED)
+    ns.RefreshUI()
   elseif cmd == "minimap" then
     ns.ToggleMinimapButton()
   elseif cmd == "scan" then

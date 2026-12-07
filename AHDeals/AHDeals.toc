@@ -5,7 +5,7 @@
 ## Author: garzak
 ## Version: 0.1.0
 ## Dependencies: Auctionator
-## SavedVariables: AHDEALS_CONFIG, AHDEALS_ITEMS
+## SavedVariables: AHDEALS_CONFIG, AHDEALS_ITEMS, AHDEALS_NO_DISENCHANT
 
 Locales.lua
 Core.lua
