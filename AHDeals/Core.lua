@@ -37,12 +37,14 @@ local function DisenchantThreshold(itemLink)
   end
 end
 
--- Evaluates one auction. Returns a deal fragment or nil.
-local function Evaluate(itemLink, count, buyout)
-  local itemInfo = { GetItemInfo(itemLink) }
+-- Evaluates one auction. ref is an item link or an item ID.
+-- Returns a deal fragment, or nil (and true when the item data is not loaded yet).
+local function Evaluate(ref, count, buyout)
+  local itemInfo = { GetItemInfo(ref) }
   if #itemInfo == 0 then
-    return nil, true -- item data not loaded
+    return nil, true
   end
+  local itemLink = type(ref) == "string" and ref or itemInfo[2]
 
   local unitPrice = buyout / count
   local best, bestKind
@@ -94,11 +96,13 @@ local function AddToDeals(byKey, key, fragment)
 end
 
 -- Two kinds of Auctionator full scan exist on the modern AH:
--- * "replicate" (option "Full scan" enabled in Auctionator): every single auction
+-- * "replicate" (Auctionator option "alternate scan mode"): every single auction
 --   is readable through C_AuctionHouse.GetReplicateItemInfo.
 -- * "summary" (default): an empty browse query; each browse result is one item
 --   with its lowest unit price and total quantity, not the individual auctions.
--- Each source returns: total, read(i) -> key, link, count, buyout, partial | nil, missing
+-- Each source returns total, read(i), signature.
+-- read(i) returns nil to skip, or an entry { key, ref, count, buyout, partial }
+-- where key groups entries (nil: group by item name) and ref is a link or itemID.
 local function ReplicateSource()
   local total = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
   if total == 0 then
@@ -117,11 +121,10 @@ local function ReplicateSource()
     end
     local link = C_AuctionHouse.GetReplicateItemLink(i - 1)
     if not link then
-      return nil, true
+      return nil
     end
-    -- Same name means same item and same random suffix.
-    local name = GetItemInfo(link)
-    return name or link, link, count, buyout, false
+    -- Grouped by name: same name means same item and same random suffix.
+    return { ref = link, count = count, buyout = buyout, partial = false }
   end
 
   return total, read, signature
@@ -143,17 +146,23 @@ local function BrowseSource()
     if key.battlePetSpeciesID ~= 0 or not r.minPrice or r.minPrice <= 0 or r.totalQuantity == 0 then
       return nil
     end
-    local link = select(2, GetItemInfo(key.itemID))
-    if not link then
-      C_Item.RequestLoadItemDataByID(key.itemID)
-      return nil, true
-    end
     -- Only one unit is known to be at minPrice: profit is counted for 1 unit.
-    return key.itemID .. ":" .. key.itemSuffix, link, 1, r.minPrice, true
+    return { key = key.itemID .. ":" .. key.itemSuffix, ref = key.itemID, count = 1, buyout = r.minPrice, partial = true }
   end
 
   return total, read, signature
 end
+
+local function ItemID(ref)
+  if type(ref) == "number" then
+    return ref
+  end
+  return (C_Item.GetItemInfoInstant(ref))
+end
+
+-- Stop waiting for item data after this many passes without any progress.
+local MAX_IDLE_PASSES = 4
+local RETRY_INTERVAL = 1
 
 local processing = false
 local lastSignature
@@ -188,50 +197,111 @@ function ns.Analyse(force)
   Print(L.SCANNING:format(total))
 
   local byKey = {}
-  local skipped = 0
-  local index = 1
+  local pending = {}
 
+  -- Returns true when the entry is done (evaluated), false when its item data is missing.
+  local function Process(entry)
+    local fragment, missing = Evaluate(entry.ref, entry.count, entry.buyout)
+    if missing then
+      return false
+    end
+    if fragment then
+      fragment.partial = entry.partial
+      AddToDeals(byKey, entry.key or fragment.name, fragment)
+    end
+    return true
+  end
+
+  local Finish
+
+  local lastReport = 0
+  local function ReportLoading()
+    if GetTime() - lastReport >= 10 then
+      lastReport = GetTime()
+      Print(L.LOADING:format(#pending))
+    end
+  end
+
+  -- Phase 2: most items are not in the client cache (the summary scan never
+  -- loads them). Request them and retry until no more data arrives.
+  local idlePasses = 0
+  local function RetryPass()
+    local stillMissing = {}
+    local index = 1
+    local ticker
+    ticker = C_Timer.NewTicker(0, function()
+      local last = math.min(index + BATCH_SIZE * 4 - 1, #pending)
+      for i = index, last do
+        local entry = pending[i]
+        if not Process(entry) then
+          table.insert(stillMissing, entry)
+          C_Item.RequestLoadItemDataByID(ItemID(entry.ref))
+        end
+      end
+      index = last + 1
+      if index > #pending then
+        ticker:Cancel()
+        if #stillMissing == #pending then
+          idlePasses = idlePasses + 1
+        else
+          idlePasses = 0
+        end
+        pending = stillMissing
+        if #pending == 0 or idlePasses >= MAX_IDLE_PASSES then
+          Finish(#pending)
+        else
+          ReportLoading()
+          C_Timer.After(RETRY_INTERVAL, RetryPass)
+        end
+      end
+    end)
+  end
+
+  -- Phase 1: read the scan, evaluate what is cached, queue the rest.
+  local index = 1
   local ticker
   ticker = C_Timer.NewTicker(0, function()
     local last = math.min(index + BATCH_SIZE - 1, total)
     for i = index, last do
-      local key, link, count, buyout, partial = read(i)
-      if key then
-        local fragment, missing = Evaluate(link, count, buyout)
-        if fragment then
-          fragment.partial = partial
-          AddToDeals(byKey, key, fragment)
-        elseif missing then
-          skipped = skipped + 1
-        end
-      elseif link then -- read() returned nil, true: item data missing
-        skipped = skipped + 1
+      local entry = read(i)
+      if entry and not Process(entry) then
+        table.insert(pending, entry)
+        C_Item.RequestLoadItemDataByID(ItemID(entry.ref))
       end
     end
     index = last + 1
 
     if index > total then
       ticker:Cancel()
-      processing = false
-
-      local deals, totalProfit = {}, 0
-      for _, deal in pairs(byKey) do
-        if deal.profit >= AHDEALS_CONFIG.minProfit then
-          table.insert(deals, deal)
-          totalProfit = totalProfit + deal.profit
-        end
-      end
-      table.sort(deals, function(a, b) return a.profit > b.profit end)
-
-      ns.deals = deals
-      ns.lastStats = { total = total, skipped = skipped }
-      Print(L.DONE:format(#deals, GetMoneyString(totalProfit, true), total, skipped))
-      ns.RefreshUI()
-      if #deals > 0 then
-        ns.ShowUI()
+      if #pending == 0 then
+        Finish(0)
+      else
+        ReportLoading()
+        C_Timer.After(RETRY_INTERVAL, RetryPass)
       end
     end
   end)
+
+  Finish = function(skipped)
+    processing = false
+
+    local deals, totalProfit = {}, 0
+    for _, deal in pairs(byKey) do
+      if deal.profit >= AHDEALS_CONFIG.minProfit then
+        table.insert(deals, deal)
+        totalProfit = totalProfit + deal.profit
+      end
+    end
+    table.sort(deals, function(a, b) return a.profit > b.profit end)
+
+    ns.deals = deals
+    ns.lastStats = { total = total, skipped = skipped }
+    Print(L.DONE:format(#deals, GetMoneyString(totalProfit, true), total, skipped))
+    ns.RefreshUI()
+    if #deals > 0 then
+      ns.ShowUI()
+    end
+  end
 end
 
 -- Auctionator search term that only lists auctions at or under the break-even price.
