@@ -15,7 +15,8 @@ Copier le dossier `AHDeals/` dans le dossier `Interface/AddOns/` de l'installati
 
 1. Ouvrir l'hôtel des ventes, onglet **Auctionator**, puis **Full Scan**.
 2. À la fin du scan, AH Deals analyse chaque enchère et ouvre sa fenêtre si des affaires sont trouvées, triées par profit.
-3. Clic sur une ligne : recherche de l'objet dans l'onglet Shopping d'Auctionator, avec un prix maximum égal au seuil de rentabilité. **Tout chercher dans Auctionator** fait de même pour toute la liste. L'achat reste manuel.
+3. La fenêtre (aussi ouverte par le bouton de la minicarte) est redimensionnable par le coin inférieur droit. Clic sur un en-tête de colonne : tri, nouveau clic : ordre inverse. Filtres : type (Marchand / Désench.) et fourchettes de prix unitaire et de profit (`1g20s`, `75s`, `30c` ; vide = pas de limite). Taille, position, tri et filtres sont mémorisés.
+4. Clic sur une ligne : recherche de l'objet dans l'onglet Shopping d'Auctionator, avec un prix maximum égal au seuil de rentabilité. **Tout chercher dans Auctionator** fait de même pour toute la liste. L'achat reste manuel.
 
 Commandes :
 
@@ -26,6 +27,7 @@ Commandes :
 | `/ahdeals min 50s` | Profit minimum par affaire (`1g20s`, `75s`, `30c` ou un nombre en cuivre ; défaut 1s) |
 | `/ahdeals vendor on\|off` | Active ou désactive la détection « marchand » |
 | `/ahdeals de on\|off` | Active ou désactive la détection « désenchantement » |
+| `/ahdeals minimap` | Affiche ou masque le bouton de la minicarte (glisser pour le déplacer) |
 
 ## Fonctionnement et limites
 

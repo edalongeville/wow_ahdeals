@@ -10,6 +10,12 @@ local DEFAULTS = {
   minProfit = 100, -- copper, per deal (all matching auctions of one item together)
   vendor = true,
   disenchant = true,
+  -- Window display (filters only change what is shown, not the analysis)
+  showVendor = true,
+  showDisenchant = true,
+  sortKey = "profit",
+  sortAsc = false,
+  -- priceMin, priceMax, profitMin, profitMax: copper, nil = no limit
 }
 
 ns.deals = {}
@@ -413,7 +419,7 @@ function ns.SearchDeals(deals)
 end
 
 -- "1g20s5c", "75s", "30c" or a plain number of copper.
-local function ParseMoney(text)
+function ns.ParseMoney(text)
   text = (text or ""):lower():gsub("%s", "")
   if text:match("^%d+$") then
     return tonumber(text)
@@ -426,6 +432,17 @@ local function ParseMoney(text)
   end
   return g * 10000 + s * 100 + c
 end
+local ParseMoney = ns.ParseMoney
+
+-- Copper to the text format ParseMoney accepts ("1g20s"), "" for nil.
+function ns.FormatMoneyInput(copper)
+  if not copper then
+    return ""
+  end
+  local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+  local text = (g > 0 and (g .. "g") or "") .. (s > 0 and (s .. "s") or "") .. (c > 0 and (c .. "c") or "")
+  return text ~= "" and text or "0"
+end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
@@ -437,6 +454,9 @@ frame:SetScript("OnEvent", function(_, _, name)
 
   AHDEALS_CONFIG = AHDEALS_CONFIG or {}
   AHDEALS_ITEMS = AHDEALS_ITEMS or {}
+  AHDEALS_CONFIG.window = AHDEALS_CONFIG.window or {}
+  AHDEALS_CONFIG.minimap = AHDEALS_CONFIG.minimap or { angle = 225, hide = false }
+  ns.CreateMinimapButton()
   for k, v in pairs(DEFAULTS) do
     if AHDEALS_CONFIG[k] == nil then
       AHDEALS_CONFIG[k] = v
@@ -473,6 +493,8 @@ SlashCmdList.AHDEALS = function(msg)
   cmd = cmd:lower()
   if cmd == "" then
     ns.ToggleUI()
+  elseif cmd == "minimap" then
+    ns.ToggleMinimapButton()
   elseif cmd == "scan" then
     ns.Analyse(true)
   elseif cmd == "min" then
