@@ -79,6 +79,48 @@ local function ItemData(ref)
   end
 end
 
+-- Auctionator's Classic disenchant table only looks at item class and quality,
+-- so it also prices items flagged as not disenchantable (e.g. enchanter-made
+-- wands). The flag is only visible as a tooltip line: read it there.
+local notDisenchantableText = ITEM_DISENCHANT_NOT_DISENCHANTABLE
+local scanTooltip
+local disenchantableCache = {}
+
+local function TooltipHasLine(link, text)
+  if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+    local data = C_TooltipInfo.GetHyperlink(link)
+    for _, line in ipairs(data and data.lines or {}) do
+      if line.leftText == text then
+        return true
+      end
+    end
+    return false
+  end
+  if not scanTooltip then
+    scanTooltip = CreateFrame("GameTooltip", "AHDealsScanTooltip", nil, "GameTooltipTemplate")
+  end
+  scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
+  scanTooltip:SetHyperlink(link)
+  for i = 1, scanTooltip:NumLines() do
+    local left = _G["AHDealsScanTooltipTextLeft" .. i]
+    if left and left:GetText() == text then
+      return true
+    end
+  end
+  return false
+end
+
+local function IsDisenchantable(link)
+  if not notDisenchantableText then
+    return true
+  end
+  local itemID = ItemID(link)
+  if disenchantableCache[itemID] == nil then
+    disenchantableCache[itemID] = not TooltipHasLine(link, notDisenchantableText)
+  end
+  return disenchantableCache[itemID]
+end
+
 -- Returns a deal fragment or nil.
 local function Evaluate(data, full, count, buyout)
   local unitPrice = buyout / count
@@ -90,7 +132,7 @@ local function Evaluate(data, full, count, buyout)
 
   if AHDEALS_CONFIG.disenchant and full then
     local t = DisenchantThreshold(data.link)
-    if t and unitPrice < t and (best == nil or t > best) then
+    if t and unitPrice < t and (best == nil or t > best) and IsDisenchantable(data.link) then
       best, bestKind = t, "disenchant"
     end
   end
