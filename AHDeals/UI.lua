@@ -3,8 +3,8 @@ local L = ns.L
 
 local ROW_HEIGHT = 20
 local MONEY_WIDTH = 110
-local MIN_WIDTH, MIN_HEIGHT = 620, 320
-local DEFAULT_WIDTH, DEFAULT_HEIGHT = 780, 500
+local MIN_WIDTH, MIN_HEIGHT = 680, 320
+local DEFAULT_WIDTH, DEFAULT_HEIGHT = 840, 500
 local INSET = 12
 local SCROLLBAR = 26
 local TOP = 104 -- title bar + two filter rows + column headers
@@ -17,9 +17,10 @@ local COLUMNS = {
   { key = "item", header = "COL_ITEM", sort = "name" },
   { key = "kind", header = "COL_TYPE", sort = "kind", w = 80 },
   { key = "qty", header = "COL_QTY", sort = "count", w = 44, right = true },
-  { key = "price", header = "COL_PRICE", sort = "unitPrice", w = MONEY_WIDTH, right = true },
-  { key = "value", header = "COL_VALUE", sort = "threshold", w = MONEY_WIDTH, right = true },
-  { key = "profit", header = "COL_PROFIT", sort = "profit", w = MONEY_WIDTH, right = true },
+  { key = "price", header = "COL_PRICE", sort = "unitPrice", w = MONEY_WIDTH, right = true, hint = "COL_PRICE_HINT" },
+  { key = "value", header = "COL_VALUE", sort = "threshold", w = MONEY_WIDTH, right = true, hint = "COL_VALUE_HINT" },
+  { key = "profit", header = "COL_PROFIT", sort = "profit", w = MONEY_WIDTH, right = true, hint = "COL_PROFIT_HINT" },
+  { key = "roi", header = "COL_ROI", sort = "roi", w = 56, right = true, hint = "COL_ROI_HINT" },
 }
 
 -- Range filters: config key -> deal field and bound.
@@ -114,9 +115,19 @@ local function OnRowEnter(row)
     return
   end
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-  GameTooltip:SetHyperlink(row.deal.link)
+  local deal = row.deal
+  GameTooltip:SetHyperlink(deal.link)
   GameTooltip:AddLine(" ")
-  if row.deal.partial then
+  GameTooltip:AddDoubleLine(L.COL_PRICE, Money(deal.unitPrice), 1, 0.82, 0, 1, 1, 1)
+  if deal.kind == "disenchant" then
+    GameTooltip:AddDoubleLine(L.DE_GROSS, Money(deal.grossValue), 1, 0.82, 0, 1, 1, 1)
+    GameTooltip:AddDoubleLine(L.AH_CUT, "-" .. Money(deal.grossValue - deal.threshold), 1, 0.82, 0, 1, 1, 1)
+  end
+  GameTooltip:AddDoubleLine(L.COL_VALUE, Money(deal.threshold), 1, 0.82, 0, 1, 1, 1)
+  GameTooltip:AddDoubleLine(L.PROFIT_PER_UNIT, Money(deal.threshold - deal.unitPrice), 1, 0.82, 0, 0.1, 1, 0.1)
+  GameTooltip:AddDoubleLine("ROI", ("%d %%"):format(math.floor(deal.roi + 0.5)), 1, 0.82, 0, 0.1, 1, 0.1)
+  GameTooltip:AddLine(" ")
+  if deal.partial then
     GameTooltip:AddLine(L.PARTIAL_HINT, 1, 0.82, 0, true)
   end
   GameTooltip:AddLine(L.ROW_HINT, 0.6, 0.6, 0.6)
@@ -210,6 +221,7 @@ local function Update()
         row.cells.price:SetText(Money(deal.unitPrice))
         row.cells.value:SetText(Money(deal.threshold))
         row.cells.profit:SetText(Money(deal.profit))
+        row.cells.roi:SetText(("%d %%"):format(math.floor(deal.roi + 0.5)))
         row:Show()
       else
         row:Hide()
@@ -389,6 +401,15 @@ local function Build()
       end
       Update()
     end)
+    if col.hint then
+      h:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(L[col.header])
+        GameTooltip:AddLine(L[col.hint], 1, 1, 1, true)
+        GameTooltip:Show()
+      end)
+      h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     headers[i] = h
   end
 

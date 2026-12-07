@@ -28,11 +28,13 @@ ns.Print = Print
 
 local GetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 
--- Threshold = highest price per unit at which buying still makes a profit.
-local function DisenchantThreshold(itemLink)
+-- Resale value per unit = highest price at which buying still makes a profit.
+-- Disenchant: Auctionator's expected value of the materials (lowest AH prices),
+-- minus the AH cut paid when the materials are sold. Returns net, gross.
+local function DisenchantValue(itemLink)
   local ok, value = pcall(Auctionator.API.v1.GetDisenchantPriceByItemLink, CALLER_ID, itemLink)
   if ok and value and value > 0 then
-    return math.floor(value * (1 - AH_CUT))
+    return math.floor(value * (1 - AH_CUT)), value
   end
 end
 
@@ -131,16 +133,17 @@ end
 -- Returns a deal fragment or nil.
 local function Evaluate(data, full, count, buyout)
   local unitPrice = buyout / count
-  local best, bestKind
+  local best, bestKind, gross
 
   if AHDEALS_CONFIG.vendor and data.sellPrice > 0 and unitPrice < data.sellPrice then
-    best, bestKind = data.sellPrice, "vendor"
+    -- Selling to a vendor has no fee.
+    best, bestKind, gross = data.sellPrice, "vendor", data.sellPrice
   end
 
   if AHDEALS_CONFIG.disenchant and full then
-    local t = DisenchantThreshold(data.link)
-    if t and unitPrice < t and (best == nil or t > best) and ns.IsDisenchantable(ItemID(data.link)) then
-      best, bestKind = t, "disenchant"
+    local net, value = DisenchantValue(data.link)
+    if net and unitPrice < net and (best == nil or net > best) and ns.IsDisenchantable(ItemID(data.link)) then
+      best, bestKind, gross = net, "disenchant", value
     end
   end
 
@@ -156,10 +159,12 @@ local function Evaluate(data, full, count, buyout)
     display = data.display or data.link,
     texture = itemID and select(5, C_Item.GetItemInfoInstant(itemID)),
     kind = bestKind,
-    threshold = best,
+    threshold = best, -- net resale value per unit
+    grossValue = gross, -- before the AH cut
     unitPrice = unitPrice,
     count = count,
     profit = math.floor((best - unitPrice) * count),
+    roi = (best - unitPrice) / unitPrice * 100,
   }
 end
 
@@ -175,6 +180,7 @@ local function AddToDeals(byKey, key, fragment)
     deal.profit = deal.profit + fragment.profit
     deal.auctions = deal.auctions + 1
     deal.unitPrice = math.min(deal.unitPrice, fragment.unitPrice)
+    deal.roi = (deal.threshold - deal.unitPrice) / deal.unitPrice * 100
     deal.partial = deal.partial or fragment.partial
   end
 end
