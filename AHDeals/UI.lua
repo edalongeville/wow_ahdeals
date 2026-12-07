@@ -27,7 +27,9 @@ local function OnRowClick(row)
     return
   end
   if IsModifiedClick("CHATLINK") then
-    ChatEdit_InsertLink(deal.link)
+    if deal.link:find("^|c") then
+      ChatEdit_InsertLink(deal.link)
+    end
   else
     ns.SearchDeals({ deal })
   end
@@ -90,7 +92,7 @@ local function Update()
     row.deal = deal
     if deal then
       row.icon:SetTexture(deal.texture)
-      row.cells.item:SetText(deal.link)
+      row.cells.item:SetText(deal.display)
       row.cells.kind:SetText(deal.kind == "vendor" and L.VENDOR or L.DISENCHANT)
       row.cells.qty:SetText(deal.partial and (deal.count .. "+") or deal.count)
       row.cells.price:SetText(Money(deal.unitPrice))

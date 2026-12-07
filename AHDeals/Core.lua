@@ -23,13 +23,6 @@ ns.Print = Print
 local GetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 
 -- Threshold = highest price per unit at which buying still makes a profit.
-local function VendorThreshold(itemInfo)
-  local sellPrice = itemInfo[11]
-  if sellPrice and sellPrice > 0 then
-    return sellPrice
-  end
-end
-
 local function DisenchantThreshold(itemLink)
   local ok, value = pcall(Auctionator.API.v1.GetDisenchantPriceByItemLink, CALLER_ID, itemLink)
   if ok and value and value > 0 then
@@ -37,27 +30,60 @@ local function DisenchantThreshold(itemLink)
   end
 end
 
--- Evaluates one auction. ref is an item link or an item ID.
--- Returns a deal fragment, or nil (and true when the item data is not loaded yet).
-local function Evaluate(ref, count, buyout)
-  local itemInfo = { GetItemInfo(ref) }
-  if #itemInfo == 0 then
-    return nil, true
+local function ItemID(ref)
+  if type(ref) == "number" then
+    return ref
   end
-  local itemLink = type(ref) == "string" and ref or itemInfo[2]
+  return (C_Item.GetItemInfoInstant(ref))
+end
 
+local function IsDisenchantClass(itemID)
+  local classID = select(6, C_Item.GetItemInfoInstant(itemID))
+  return classID == Enum.ItemClass.Weapon or classID == Enum.ItemClass.Armor
+end
+
+-- Item facts we need, from the client cache or from our own saved cache.
+-- Sell price, name and quality never change, so they are kept between sessions:
+-- later scans do not have to load those items again for the vendor check.
+-- Returns info, full. full = item loaded in the client (disenchant value available).
+local function ItemData(ref)
+  local itemID = ItemID(ref)
+  local info = { GetItemInfo(ref) }
+  if #info > 0 then
+    if itemID and not AHDEALS_ITEMS[itemID] then
+      AHDEALS_ITEMS[itemID] = { info[11] or 0, info[3] or 1, info[1] }
+    end
+    return {
+      name = info[1],
+      link = type(ref) == "string" and ref or info[2],
+      quality = info[3],
+      sellPrice = info[11] or 0,
+    }, true
+  end
+  local saved = itemID and AHDEALS_ITEMS[itemID]
+  if saved then
+    local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[saved[2]]
+    return {
+      name = saved[3],
+      link = "item:" .. itemID,
+      display = (color and color.hex or "|cffffffff") .. "[" .. saved[3] .. "]|r",
+      quality = saved[2],
+      sellPrice = saved[1],
+    }, false
+  end
+end
+
+-- Returns a deal fragment or nil.
+local function Evaluate(data, full, count, buyout)
   local unitPrice = buyout / count
   local best, bestKind
 
-  if AHDEALS_CONFIG.vendor then
-    local t = VendorThreshold(itemInfo)
-    if t and unitPrice < t then
-      best, bestKind = t, "vendor"
-    end
+  if AHDEALS_CONFIG.vendor and data.sellPrice > 0 and unitPrice < data.sellPrice then
+    best, bestKind = data.sellPrice, "vendor"
   end
 
-  if AHDEALS_CONFIG.disenchant then
-    local t = DisenchantThreshold(itemLink)
+  if AHDEALS_CONFIG.disenchant and full then
+    local t = DisenchantThreshold(data.link)
     if t and unitPrice < t and (best == nil or t > best) then
       best, bestKind = t, "disenchant"
     end
@@ -67,10 +93,12 @@ local function Evaluate(ref, count, buyout)
     return nil
   end
 
+  local itemID = ItemID(data.link)
   return {
-    name = itemInfo[1],
-    link = itemLink,
-    texture = itemInfo[10],
+    name = data.name,
+    link = data.link,
+    display = data.display or data.link,
+    texture = itemID and select(5, C_Item.GetItemInfoInstant(itemID)),
     kind = bestKind,
     threshold = best,
     unitPrice = unitPrice,
@@ -100,7 +128,7 @@ end
 --   is readable through C_AuctionHouse.GetReplicateItemInfo.
 -- * "summary" (default): an empty browse query; each browse result is one item
 --   with its lowest unit price and total quantity, not the individual auctions.
--- Each source returns total, read(i), signature.
+-- Each source returns total, read(i).
 -- read(i) returns nil to skip, or an entry { key, ref, count, buyout, partial }
 -- where key groups entries (nil: group by item name) and ref is a link or itemID.
 local function ReplicateSource()
@@ -109,8 +137,6 @@ local function ReplicateSource()
     return nil
   end
   local player = UnitName("player")
-  local signature = "r|" .. total .. "|" .. tostring(C_AuctionHouse.GetReplicateItemLink(0))
-    .. "|" .. tostring(C_AuctionHouse.GetReplicateItemLink(total - 1))
 
   local function read(i)
     -- count = 3, buyout = 10, owner = 14 (same indexes as Auctionator's full scan)
@@ -127,7 +153,7 @@ local function ReplicateSource()
     return { ref = link, count = count, buyout = buyout, partial = false }
   end
 
-  return total, read, signature
+  return total, read
 end
 
 local function BrowseSource()
@@ -136,9 +162,6 @@ local function BrowseSource()
   if total == 0 then
     return nil
   end
-  local first, last = results[1].itemKey, results[total].itemKey
-  local signature = "b|" .. total .. "|" .. first.itemID .. ":" .. first.itemSuffix
-    .. "|" .. last.itemID .. ":" .. last.itemSuffix
 
   local function read(i)
     local r = results[i]
@@ -150,34 +173,108 @@ local function BrowseSource()
     return { key = key.itemID .. ":" .. key.itemSuffix, ref = key.itemID, count = 1, buyout = r.minPrice, partial = true }
   end
 
-  return total, read, signature
+  return total, read
 end
 
-local function ItemID(ref)
-  if type(ref) == "number" then
-    return ref
+-- Item data loading: a limited number of requests in flight, answered by
+-- ITEM_DATA_LOAD_RESULT. Requesting tens of thousands at once makes the server
+-- answer only a few per second.
+local MAX_IN_FLIGHT = 60
+local LOAD_TIMEOUT = 15
+local REPORT_INTERVAL = 10
+
+local loader = CreateFrame("Frame")
+local loadQueue, loadIndex, inFlight, onLoaded, onDone = {}, 1, {}, nil, nil
+local inFlightCount = 0
+
+local function PumpLoads()
+  while inFlightCount < MAX_IN_FLIGHT and loadIndex <= #loadQueue do
+    local itemID = loadQueue[loadIndex]
+    loadIndex = loadIndex + 1
+    if GetItemInfo(itemID) then
+      onLoaded(itemID, true)
+    else
+      inFlight[itemID] = GetTime()
+      inFlightCount = inFlightCount + 1
+      C_Item.RequestLoadItemDataByID(itemID)
+    end
   end
-  return (C_Item.GetItemInfoInstant(ref))
+  if inFlightCount == 0 and loadIndex > #loadQueue and onDone then
+    local done = onDone
+    onDone = nil
+    loader:UnregisterEvent("ITEM_DATA_LOAD_RESULT")
+    loader:SetScript("OnUpdate", nil)
+    done()
+  end
 end
 
--- Stop waiting for item data after this many passes without any progress.
-local MAX_IDLE_PASSES = 4
-local RETRY_INTERVAL = 1
-
-local processing = false
-local lastSignature
-
-function ns.Analyse(force)
-  if force then
-    lastSignature = nil
+local function Resolve(itemID, success)
+  if inFlight[itemID] then
+    inFlight[itemID] = nil
+    inFlightCount = inFlightCount - 1
+    onLoaded(itemID, success)
   end
-  if processing then
+end
+
+loader:SetScript("OnEvent", function(_, _, itemID, success)
+  Resolve(itemID, success)
+  PumpLoads()
+end)
+
+local elapsed = 0
+local function LoaderOnUpdate(_, dt)
+  elapsed = elapsed + dt
+  if elapsed < 1 then
     return
   end
+  elapsed = 0
+  local now = GetTime()
+  for itemID, started in pairs(inFlight) do
+    if GetItemInfo(itemID) then
+      Resolve(itemID, true)
+    elseif now - started > LOAD_TIMEOUT then
+      Resolve(itemID, false)
+    end
+  end
+  PumpLoads()
+end
 
-  local total, read, signature = ReplicateSource()
-  if not total then
-    total, read, signature = BrowseSource()
+local function LoadItems(itemIDs, loadedCallback, doneCallback)
+  loadQueue, loadIndex, inFlight, inFlightCount = itemIDs, 1, {}, 0
+  onLoaded, onDone = loadedCallback, doneCallback
+  loader:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+  loader:SetScript("OnUpdate", LoaderOnUpdate)
+  PumpLoads()
+end
+
+local processing = false
+
+local function CollectDeals(byKey)
+  local deals, totalProfit = {}, 0
+  for _, deal in pairs(byKey) do
+    if deal.profit >= AHDEALS_CONFIG.minProfit then
+      table.insert(deals, deal)
+      totalProfit = totalProfit + deal.profit
+    end
+  end
+  table.sort(deals, function(a, b) return a.profit > b.profit end)
+  return deals, totalProfit
+end
+
+-- mode: "replicate", "browse", or nil to use whichever data is available.
+function ns.Analyse(force, mode)
+  if processing then
+    if force then
+      Print(L.BUSY)
+    end
+    return
+  end
+  local total, read
+  if mode ~= "browse" then
+    total, read = ReplicateSource()
+  end
+  if not total and mode ~= "replicate" then
+    total, read = BrowseSource()
   end
   if not total then
     if force then
@@ -186,122 +283,104 @@ function ns.Analyse(force)
     return
   end
 
-  -- Auctionator also fires its DB update after incremental scans and searches:
-  -- skip data that was already analysed.
-  if signature == lastSignature then
-    return
-  end
-  lastSignature = signature
-
   processing = true
   Print(L.SCANNING:format(total))
 
   local byKey = {}
-  local pending = {}
+  local waiting = {}      -- itemID -> entries waiting for that item's data
+  local waitingIDs = {}   -- itemIDs to load
+  local lowestPrice = {}  -- itemID -> lowest unit price, to load the cheapest first
+  local skipped = 0
 
-  -- Returns true when the entry is done (evaluated), false when its item data is missing.
-  local function Process(entry)
-    local fragment, missing = Evaluate(entry.ref, entry.count, entry.buyout)
-    if missing then
-      return false
-    end
+  local function Process(entry, data, full)
+    local fragment = Evaluate(data, full, entry.count, entry.buyout)
     if fragment then
       fragment.partial = entry.partial
       AddToDeals(byKey, entry.key or fragment.name, fragment)
     end
-    return true
   end
 
-  local Finish
-
-  local lastReport = 0
-  local function ReportLoading()
-    if GetTime() - lastReport >= 10 then
-      lastReport = GetTime()
-      Print(L.LOADING:format(#pending))
-    end
-  end
-
-  -- Phase 2: most items are not in the client cache (the summary scan never
-  -- loads them). Request them and retry until no more data arrives.
-  local idlePasses = 0
-  local function RetryPass()
-    local stillMissing = {}
-    local index = 1
-    local ticker
-    ticker = C_Timer.NewTicker(0, function()
-      local last = math.min(index + BATCH_SIZE * 4 - 1, #pending)
-      for i = index, last do
-        local entry = pending[i]
-        if not Process(entry) then
-          table.insert(stillMissing, entry)
-          C_Item.RequestLoadItemDataByID(ItemID(entry.ref))
-        end
-      end
-      index = last + 1
-      if index > #pending then
-        ticker:Cancel()
-        if #stillMissing == #pending then
-          idlePasses = idlePasses + 1
-        else
-          idlePasses = 0
-        end
-        pending = stillMissing
-        if #pending == 0 or idlePasses >= MAX_IDLE_PASSES then
-          Finish(#pending)
-        else
-          ReportLoading()
-          C_Timer.After(RETRY_INTERVAL, RetryPass)
-        end
-      end
-    end)
-  end
-
-  -- Phase 1: read the scan, evaluate what is cached, queue the rest.
-  local index = 1
-  local ticker
-  ticker = C_Timer.NewTicker(0, function()
-    local last = math.min(index + BATCH_SIZE - 1, total)
-    for i = index, last do
-      local entry = read(i)
-      if entry and not Process(entry) then
-        table.insert(pending, entry)
-        C_Item.RequestLoadItemDataByID(ItemID(entry.ref))
-      end
-    end
-    index = last + 1
-
-    if index > total then
-      ticker:Cancel()
-      if #pending == 0 then
-        Finish(0)
-      else
-        ReportLoading()
-        C_Timer.After(RETRY_INTERVAL, RetryPass)
-      end
-    end
-  end)
-
-  Finish = function(skipped)
+  local function Finish()
     processing = false
-
-    local deals, totalProfit = {}, 0
-    for _, deal in pairs(byKey) do
-      if deal.profit >= AHDEALS_CONFIG.minProfit then
-        table.insert(deals, deal)
-        totalProfit = totalProfit + deal.profit
-      end
-    end
-    table.sort(deals, function(a, b) return a.profit > b.profit end)
-
+    local deals, totalProfit = CollectDeals(byKey)
     ns.deals = deals
-    ns.lastStats = { total = total, skipped = skipped }
     Print(L.DONE:format(#deals, GetMoneyString(totalProfit, true), total, skipped))
     ns.RefreshUI()
     if #deals > 0 then
       ns.ShowUI()
     end
   end
+
+  -- Phase 2: load the missing items, cheapest first, and show deals as they come.
+  local loadedCount, lastReport = 0, GetTime()
+  local function Load()
+    table.sort(waitingIDs, function(a, b) return lowestPrice[a] < lowestPrice[b] end)
+    Print(L.LOADING:format(#waitingIDs))
+    LoadItems(waitingIDs, function(itemID, success)
+      loadedCount = loadedCount + 1
+      local entries = waiting[itemID]
+      waiting[itemID] = nil
+      local data, full = nil, false
+      if success then
+        data, full = ItemData(itemID)
+      end
+      for _, entry in ipairs(entries) do
+        local entryData, entryFull = data, full
+        if data and type(entry.ref) == "string" then
+          entryData, entryFull = ItemData(entry.ref)
+        end
+        if entryData then
+          Process(entry, entryData, entryFull)
+        else
+          skipped = skipped + 1
+        end
+      end
+      if GetTime() - lastReport >= REPORT_INTERVAL then
+        lastReport = GetTime()
+        Print(L.PROGRESS:format(loadedCount, #waitingIDs))
+        ns.deals = CollectDeals(byKey)
+        ns.RefreshUI()
+      end
+    end, Finish)
+  end
+
+  -- Phase 1: read the scan, evaluate what is known, queue the rest.
+  local index = 1
+  local ticker
+  ticker = C_Timer.NewTicker(0, function()
+    local last = math.min(index + BATCH_SIZE - 1, total)
+    for i = index, last do
+      local entry = read(i)
+      if entry then
+        local itemID = ItemID(entry.ref)
+        local data, full = ItemData(entry.ref)
+        local needsLoad = not data or (not full and AHDEALS_CONFIG.disenchant and IsDisenchantClass(itemID))
+        if data and (full or not needsLoad) then
+          Process(entry, data, full)
+        elseif itemID then
+          if not waiting[itemID] then
+            waiting[itemID] = {}
+            table.insert(waitingIDs, itemID)
+          end
+          table.insert(waiting[itemID], entry)
+          local unitPrice = entry.buyout / entry.count
+          lowestPrice[itemID] = math.min(lowestPrice[itemID] or unitPrice, unitPrice)
+        else
+          skipped = skipped + 1
+        end
+      end
+    end
+    index = last + 1
+
+    if index > total then
+      ticker:Cancel()
+      if #waitingIDs == 0 then
+        Finish()
+      else
+        Load()
+      end
+    end
+  end)
 end
 
 -- Auctionator search term that only lists auctions at or under the break-even price.
@@ -357,17 +436,35 @@ frame:SetScript("OnEvent", function(_, _, name)
   frame:UnregisterEvent("ADDON_LOADED")
 
   AHDEALS_CONFIG = AHDEALS_CONFIG or {}
+  AHDEALS_ITEMS = AHDEALS_ITEMS or {}
   for k, v in pairs(DEFAULTS) do
     if AHDEALS_CONFIG[k] == nil then
       AHDEALS_CONFIG[k] = v
     end
   end
 
-  -- Public Auctionator API: fires after a full scan and after incremental scans.
-  -- The replicate list Auctionator just processed is still readable at that point.
-  Auctionator.API.v1.RegisterForDBUpdate(CALLER_ID, function()
-    ns.Analyse()
-  end)
+  -- Analyse only at the end of a full scan (summary or replicate mode). The
+  -- public RegisterForDBUpdate also fires after every AH search, so it is only
+  -- a fallback if Auctionator's internal scan events ever disappear.
+  local events = {}
+  if Auctionator.FullScan and Auctionator.FullScan.Events then
+    table.insert(events, Auctionator.FullScan.Events.ScanComplete)
+  end
+  if Auctionator.IncrementalScan and Auctionator.IncrementalScan.Events then
+    table.insert(events, Auctionator.IncrementalScan.Events.ScanComplete)
+  end
+  if Auctionator.EventBus and #events > 0 then
+    local replicateComplete = Auctionator.FullScan and Auctionator.FullScan.Events.ScanComplete
+    Auctionator.EventBus:Register({
+      ReceiveEvent = function(_, eventName)
+        ns.Analyse(false, eventName == replicateComplete and "replicate" or "browse")
+      end,
+    }, events)
+  else
+    Auctionator.API.v1.RegisterForDBUpdate(CALLER_ID, function()
+      ns.Analyse()
+    end)
+  end
 end)
 
 SLASH_AHDEALS1 = "/ahdeals"
