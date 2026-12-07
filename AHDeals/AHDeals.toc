@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: AH Deals
+## Notes: Finds auctions priced below vendor sell price or below disenchant value, using Auctionator's full scan.
+## Notes-frFR: Repère les enchères moins chères que le prix de rachat marchand ou que la valeur de désenchantement, à partir du scan complet d'Auctionator.
+## Author: garzak
+## Version: 0.1.0
+## Dependencies: Auctionator
+## SavedVariables: AHDEALS_CONFIG
+
+Locales.lua
+Core.lua
+UI.lua

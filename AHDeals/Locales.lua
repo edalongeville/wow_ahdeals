@@ -1,0 +1,47 @@
+local _, ns = ...
+
+local L = {
+  TITLE = "AH Deals",
+  VENDOR = "Vendor",
+  DISENCHANT = "Disenchant",
+  COL_ITEM = "Item",
+  COL_TYPE = "Type",
+  COL_QTY = "Qty",
+  COL_PRICE = "Unit price",
+  COL_VALUE = "Value",
+  COL_PROFIT = "Profit",
+  SEARCH_ALL = "Search all in Auctionator",
+  EMPTY = "No deal found. Run a Full Scan from the Auctionator tab.",
+  SCANNING = "Analysing %d auctions...",
+  DONE = "%d deal(s) found, %s potential profit (%d auctions analysed, %d skipped: item data missing).",
+  AH_CLOSED = "Open the auction house first.",
+  MIN_SET = "Minimum profit per deal: %s",
+  NO_SCAN = "No full scan data available: run a Full Scan from the Auctionator tab (auction house open).",
+  HELP = "/ahdeals: show window | /ahdeals scan: re-analyse the last full scan | /ahdeals min 50s: minimum profit per deal | /ahdeals vendor on|off | /ahdeals de on|off",
+  TOGGLE = "%s: %s",
+  ON = "on",
+  OFF = "off",
+  ROW_HINT = "Click: search in Auctionator. Shift-click: link in chat.",
+}
+
+if GetLocale() == "frFR" then
+  L.VENDOR = "Marchand"
+  L.DISENCHANT = "Désench."
+  L.COL_ITEM = "Objet"
+  L.COL_QTY = "Qté"
+  L.COL_PRICE = "Prix unit."
+  L.COL_VALUE = "Valeur"
+  L.SEARCH_ALL = "Tout chercher dans Auctionator"
+  L.EMPTY = "Aucune affaire. Lance un Full Scan depuis l'onglet Auctionator."
+  L.SCANNING = "Analyse de %d enchères..."
+  L.DONE = "%d affaire(s), %s de profit potentiel (%d enchères analysées, %d ignorées : données d'objet manquantes)."
+  L.AH_CLOSED = "Ouvre d'abord l'hôtel des ventes."
+  L.MIN_SET = "Profit minimum par affaire : %s"
+  L.NO_SCAN = "Pas de données de scan complet : lance un Full Scan depuis l'onglet Auctionator (hôtel des ventes ouvert)."
+  L.HELP = "/ahdeals : fenêtre | /ahdeals scan : réanalyser le dernier scan complet | /ahdeals min 50s : profit minimum par affaire | /ahdeals vendor on|off | /ahdeals de on|off"
+  L.ON = "activé"
+  L.OFF = "désactivé"
+  L.ROW_HINT = "Clic : chercher dans Auctionator. Maj-clic : lien dans le chat."
+end
+
+ns.L = L
