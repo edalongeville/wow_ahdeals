@@ -51,14 +51,16 @@ local function IsDisenchantClass(itemID)
 end
 
 -- Item facts we need, from the client cache or from our own saved cache.
--- Sell price, name and quality never change, so they are kept between sessions:
--- later scans do not have to load those items again for the vendor check.
--- Returns info, full. full = item loaded in the client (disenchant value available).
+-- Sell price, name and quality are kept between sessions (AHDEALS_ITEMS) so later
+-- scans can skip loading items that are clearly not deals. Saved values can be
+-- stale (Blizzard can change a sell price), so they are never used to list a
+-- deal: an item that may be a deal is always loaded and checked with live data.
+-- Returns info, full. full = live data from the client.
 local function ItemData(ref)
   local itemID = ItemID(ref)
   local info = { GetItemInfo(ref) }
   if #info > 0 then
-    if itemID and not AHDEALS_ITEMS[itemID] then
+    if itemID then
       AHDEALS_ITEMS[itemID] = { info[11] or 0, info[3] or 1, info[1] }
     end
     return {
@@ -416,9 +418,17 @@ function ns.Analyse(force, mode)
       if entry then
         local itemID = ItemID(entry.ref)
         local data, full = ItemData(entry.ref)
-        local needsLoad = not data or (not full and AHDEALS_CONFIG.disenchant and IsDisenchantClass(itemID))
-        if data and (full or not needsLoad) then
-          Process(entry, data, full)
+        local needsLoad = not data
+        if data and not full then
+          -- Saved data only rules items out; possible deals are loaded and rechecked.
+          local unitPrice = entry.buyout / entry.count
+          needsLoad = (AHDEALS_CONFIG.disenchant and IsDisenchantClass(itemID))
+            or (AHDEALS_CONFIG.vendor and data.sellPrice > unitPrice)
+        end
+        if full then
+          Process(entry, data, true)
+        elseif data and not needsLoad then
+          -- Not a deal according to saved data: nothing to do.
         elseif itemID then
           if not waiting[itemID] then
             waiting[itemID] = {}
