@@ -40,7 +40,11 @@ local L = {
   TOGGLE = "%s: %s",
   ON = "on",
   OFF = "off",
-  ROW_HINT = "Click: search in Auctionator. Shift-click: link in chat. Right-click: ignore this item.",
+  ROW_HINT = "Click: search in Auctionator and update this row. Shift-click: link in chat. Right-click: ignore this item.",
+  REFRESH_UPDATED = "%s: %s -> %s, profit %s per unit.",
+  REFRESH_SAME = "%s: still %s.",
+  REFRESH_GONE = "%s: no longer on sale, removed from the list.",
+  REFRESH_NOT_PROFITABLE = "%s: now %s, no longer profitable enough, removed from the list.",
   IGNORED = "%s ignored. /ahdeals unignore to show ignored items again.",
   UNIGNORED = "Ignored items cleared.",
 }
@@ -80,7 +84,11 @@ if GetLocale() == "frFR" then
   L.MINIMAP_BUTTON = "Bouton de la minicarte"
   L.ON = "activé"
   L.OFF = "désactivé"
-  L.ROW_HINT = "Clic : chercher dans Auctionator. Maj-clic : lien dans le chat. Clic droit : ignorer cet objet."
+  L.ROW_HINT = "Clic : chercher dans Auctionator et mettre la ligne à jour. Maj-clic : lien dans le chat. Clic droit : ignorer cet objet."
+  L.REFRESH_UPDATED = "%s : %s -> %s, profit de %s par unité."
+  L.REFRESH_SAME = "%s : toujours %s."
+  L.REFRESH_GONE = "%s : plus en vente, retiré de la liste."
+  L.REFRESH_NOT_PROFITABLE = "%s : maintenant %s, plus assez rentable, retiré de la liste."
   L.IGNORED = "%s ignoré. /ahdeals unignore pour réafficher les objets ignorés."
   L.UNIGNORED = "Liste des objets ignorés vidée."
 end
