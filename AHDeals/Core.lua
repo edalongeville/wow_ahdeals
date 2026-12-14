@@ -234,7 +234,14 @@ local function BrowseSource()
       return nil
     end
     -- Only one unit is known to be at minPrice: profit is counted for 1 unit.
-    return { key = key.itemID .. ":" .. key.itemSuffix, ref = key.itemID, count = 1, buyout = r.minPrice, partial = true }
+    return {
+      key = key.itemID .. ":" .. key.itemSuffix,
+      ref = key.itemID,
+      suffix = key.itemSuffix,
+      count = 1,
+      buyout = r.minPrice,
+      partial = true,
+    }
   end
 
   return total, read
@@ -360,6 +367,7 @@ function ns.Analyse(force, mode)
     local fragment = Evaluate(data, full, entry.count, entry.buyout)
     if fragment then
       fragment.partial = entry.partial
+      fragment.itemSuffix = entry.suffix
       AddToDeals(byKey, entry.key or fragment.name, fragment)
     end
   end
@@ -455,22 +463,150 @@ function ns.Analyse(force, mode)
   end)
 end
 
+-- Name sent to the auction house for a deal (base name, without random suffix).
+local function SearchName(deal)
+  return C_Item.GetItemNameByID(C_Item.GetItemInfoInstant(deal.link)) or deal.name
+end
+
 -- Auctionator search term that only lists auctions at or under the break-even price.
 function ns.SearchTerm(deal)
-  local baseName = C_Item.GetItemNameByID(C_Item.GetItemInfoInstant(deal.link)) or deal.name
   return Auctionator.API.v1.ConvertToSearchString(CALLER_ID, {
     -- Not exact: on Forever the browse name of a random-suffix item may carry the suffix.
-    searchString = baseName,
+    searchString = SearchName(deal),
     isExact = false,
     maxPrice = deal.threshold,
   })
 end
+
+-- Row refresh. A click on a row (or "Search all") searches the item through
+-- Auctionator, which sends a browse query to the auction house. The browse
+-- results of that query hold the current lowest unit price of the item, so the
+-- deal is updated from them once all their pages are in:
+-- * still below the break-even price: new price, profit and ROI (one unit known);
+-- * no auction left, or no longer profitable enough: removed from the list.
+-- The resale value (threshold) is kept: vendor prices do not move, and the
+-- disenchant value only depends on material prices, which this search does not touch.
+-- A new click or "Search all" replaces what was still waiting (Auctionator
+-- drops the previous search too), and closing the auction house clears it.
+local pending = {}   -- search name -> { deal, ... } waiting for their query
+local current = nil  -- deals whose browse query is in flight
+local quiet = false  -- "Search all": no chat line per deal
+
+local function RemoveDeal(deal)
+  for i, d in ipairs(ns.deals) do
+    if d == deal then
+      table.remove(ns.deals, i)
+      return true
+    end
+  end
+  return false
+end
+
+local function IsListed(deal)
+  for _, d in ipairs(ns.deals) do
+    if d == deal then
+      return true
+    end
+  end
+  return false
+end
+
+-- Lowest current unit price of a deal's item in the browse results, or nil.
+local function LowestPrice(results, deal)
+  local lowest
+  for _, r in ipairs(results) do
+    local key = r.itemKey
+    if key and key.itemID == deal.itemID and (deal.itemSuffix == nil or key.itemSuffix == deal.itemSuffix)
+      and r.totalQuantity and r.totalQuantity > 0 and r.minPrice and r.minPrice > 0 then
+      lowest = math.min(lowest or r.minPrice, r.minPrice)
+    end
+  end
+  return lowest
+end
+
+function ns.RefreshDeal(deal, price)
+  if not IsListed(deal) then
+    return
+  end
+  local old = deal.unitPrice
+  local say = quiet and function() end or Print
+  if not price then
+    RemoveDeal(deal)
+    say(L.REFRESH_GONE:format(deal.display))
+  elseif price >= deal.threshold or deal.threshold - price < AHDEALS_CONFIG.minProfit then
+    RemoveDeal(deal)
+    say(L.REFRESH_NOT_PROFITABLE:format(deal.display, GetMoneyString(price, true)))
+  else
+    deal.unitPrice = price
+    deal.count = 1
+    deal.auctions = 1
+    deal.partial = true
+    deal.profit = math.floor(deal.threshold - price)
+    deal.roi = (deal.threshold - price) / price * 100
+    if price == old then
+      say(L.REFRESH_SAME:format(deal.display, GetMoneyString(price, true)))
+    else
+      say(L.REFRESH_UPDATED:format(deal.display, GetMoneyString(math.floor(old + 0.5), true),
+        GetMoneyString(price, true), GetMoneyString(deal.profit, true)))
+    end
+  end
+  ns.RefreshUI()
+end
+
+local function WatchSearch(deal)
+  local name = SearchName(deal)
+  pending[name] = pending[name] or {}
+  table.insert(pending[name], deal)
+end
+
+-- Auctionator sends its queries through C_AuctionHouse.SendBrowseQuery: a
+-- query for a watched name starts that refresh, any other query ends it.
+hooksecurefunc(C_AuctionHouse, "SendBrowseQuery", function(query)
+  local name = type(query) == "table" and query.searchString
+  current = name and pending[name] or nil
+  if name then
+    pending[name] = nil
+  end
+end)
+
+local refresher = CreateFrame("Frame")
+refresher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+refresher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+refresher:RegisterEvent("AUCTION_HOUSE_BROWSE_FAILURE")
+refresher:RegisterEvent("AUCTION_HOUSE_CLOSED")
+refresher:SetScript("OnEvent", function(_, event)
+  if event == "AUCTION_HOUSE_CLOSED" then
+    wipe(pending)
+    current = nil
+    return
+  end
+  if not current then
+    return
+  end
+  if event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+    current = nil
+    return
+  end
+  -- Auctionator asks for the next pages itself; wait until all are in.
+  if not C_AuctionHouse.HasFullBrowseResults() then
+    return
+  end
+  local deals = current
+  current = nil
+  local results = C_AuctionHouse.GetBrowseResults()
+  for _, deal in ipairs(deals) do
+    ns.RefreshDeal(deal, LowestPrice(results, deal))
+  end
+end)
 
 function ns.SearchDeals(deals)
   if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
     Print(L.AH_CLOSED)
     return
   end
+  wipe(pending)
+  current = nil
+  quiet = #deals > 1
   local terms, seen = {}, {}
   for _, deal in ipairs(deals) do
     local term = ns.SearchTerm(deal)
@@ -478,6 +614,7 @@ function ns.SearchDeals(deals)
       seen[term] = true
       table.insert(terms, term)
     end
+    WatchSearch(deal)
   end
   if #terms > 0 then
     Auctionator.API.v1.MultiSearch(CALLER_ID, terms)
